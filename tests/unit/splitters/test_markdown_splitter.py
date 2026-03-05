@@ -920,43 +920,46 @@ class TestMarkdownSplitterContext:
 
         assert "Document: Fallback Title" in chunks[0].metadata["context"]
 
-    def test_frontmatter_description_in_context(self):
-        """Test that frontmatter description appears in context."""
+    def test_frontmatter_description_not_in_context(self):
+        """Test that frontmatter description does not appear in context."""
         text = "---\ntitle: Guide\ndescription: Complete API reference\n---\n\nContent."
         splitter = MarkdownSplitter(max_chunk_size=1000)
         chunks = splitter.split(text)
 
         ctx = chunks[0].metadata["context"]
-        assert "Description: Complete API reference" in ctx
+        assert "Description" not in ctx
+        assert "Complete API reference" not in ctx
+        assert "Document: Guide" in ctx
 
-    def test_frontmatter_tags_as_list_in_context(self):
-        """Test that frontmatter tags list is formatted in context."""
+    def test_frontmatter_tags_not_in_context(self):
+        """Test that frontmatter tags do not appear in context."""
         text = "---\ntitle: Guide\ntags:\n  - auth\n  - rest\n  - api\n---\n\nContent."
         splitter = MarkdownSplitter(max_chunk_size=1000)
         chunks = splitter.split(text)
 
         ctx = chunks[0].metadata["context"]
-        assert "Tags: auth, rest, api" in ctx
+        assert "Tags" not in ctx
+        assert "auth" not in ctx
+        assert "Document: Guide" in ctx
 
-    def test_frontmatter_tags_inline_list(self):
-        """Test that inline YAML list for tags works."""
+    def test_frontmatter_tags_inline_list_not_in_context(self):
+        """Test that inline YAML tags do not appear in context."""
         text = "---\ntitle: Guide\ntags: [auth, rest]\n---\n\nContent."
         splitter = MarkdownSplitter(max_chunk_size=1000)
         chunks = splitter.split(text)
 
         ctx = chunks[0].metadata["context"]
-        assert "Tags: auth, rest" in ctx
+        assert "Tags" not in ctx
+        assert "Document: Guide" in ctx
 
-    def test_frontmatter_irrelevant_fields_excluded(self):
-        """Test that non-context frontmatter fields are not in context."""
-        text = "---\ntitle: Guide\nslug: /guide\nid: doc-123\nauthor: Jane\n---\n\nContent."
+    def test_frontmatter_fields_excluded_from_context(self):
+        """Test that frontmatter fields other than title are not in context."""
+        text = "---\ntitle: Guide\nslug: /guide\nid: doc-123\nauthor: Jane\ndescription: Desc\n---\n\nContent."
         splitter = MarkdownSplitter(max_chunk_size=1000)
         chunks = splitter.split(text)
 
         ctx = chunks[0].metadata["context"]
-        assert "slug" not in ctx.lower()
-        assert "doc-123" not in ctx
-        assert "Jane" not in ctx
+        assert ctx == "Document: Guide"
 
     def test_invalid_frontmatter_ignored(self):
         """Test that malformed YAML frontmatter is treated as regular content."""
@@ -992,7 +995,7 @@ class TestMarkdownSplitterContext:
         for chunk in chunks:
             ctx = chunk.metadata["context"]
             assert "Document: API Reference" in ctx
-            assert "Description: REST API docs" in ctx
+            assert "Description" not in ctx
             assert "---" not in chunk.text
 
     def test_no_frontmatter_works_as_before(self):
@@ -1012,3 +1015,18 @@ class TestMarkdownSplitterContext:
 
         assert len(chunks) >= 1
         assert "just a string" in chunks[0].text
+
+    def test_h1_inside_code_block_not_used_as_title(self):
+        """H1-like lines inside fenced code blocks must not be picked up as the document title."""
+        text = (
+            "## Overview\n\nSome content.\n\n"
+            "```bash\n# /etc/yum.repos.d/8.x-yum.repo\nbaseurl=https://example.com\n```\n\n"
+            "## Conclusion\n\nDone."
+        )
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 1
+        ctx = chunks[0].metadata["context"]
+        assert "/etc/yum.repos.d/8.x-yum.repo" not in ctx
+        assert "Document:" not in ctx

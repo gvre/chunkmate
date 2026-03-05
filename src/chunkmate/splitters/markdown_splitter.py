@@ -32,7 +32,6 @@ class MarkdownSplitter(Splitter):
     The generated context includes:
 
     - The document title (from frontmatter ``title`` field, falling back to the first H1)
-    - Relevant frontmatter fields (``description``, ``tags``, ``sidebar_label``, ``keywords``)
     - The header breadcrumb path leading to the chunk (e.g., "Installation > Prerequisites")
 
     The splitter has two modes of operation:
@@ -55,11 +54,11 @@ class MarkdownSplitter(Splitter):
 
         With frontmatter:
 
-        >>> text = "---\\ntitle: API Guide\\ntags: [auth, rest]\\n---\\n\\n## Auth\\n\\nContent."
+        >>> text = "---\\ntitle: API Guide\\n---\\n\\n## Auth\\n\\nContent."
         >>> splitter = MarkdownSplitter()
         >>> chunks = splitter.split(text)
         >>> print(chunks[0].metadata["context"])
-        'Document: API Guide | Tags: auth, rest | Section: Auth'
+        'Document: API Guide | Section: Auth'
     """
 
     _MARKDOWN_INDICATORS: ClassVar[list[str]] = [
@@ -78,12 +77,11 @@ class MarkdownSplitter(Splitter):
     _FRONTMATTER_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
         r"\A---\s*\n(.+?)\n---\s*\n?", re.DOTALL
     )
-    # "title" is intentionally excluded; it is resolved separately via _resolve_title
-    # and emitted as "Document: ..." at the start of the context string.
-    _CONTEXT_FRONTMATTER_KEYS: ClassVar[list[str]] = [
-        "description",
-        "tags",
-    ]
+    # Matches fenced code blocks (``` ... ```) including their content.
+    # Used to exclude code block content when searching for H1 headings.
+    _CODE_BLOCK_PATTERN: ClassVar[re.Pattern[str]] = re.compile(
+        r"```.*?```", re.DOTALL
+    )
 
     def __init__(
         self,
@@ -173,7 +171,7 @@ class MarkdownSplitter(Splitter):
 
         total_tokens = self.count_tokens(text)
         if total_tokens <= self.max_chunk_size:
-            context = self._build_context(doc_title, frontmatter, {})
+            context = self._build_context(doc_title)
             return [
                 Chunk(
                     text=text,
@@ -184,7 +182,7 @@ class MarkdownSplitter(Splitter):
 
         chunks: list[Chunk] = []
         for doc in self._splitter.split_text(text):
-            context = self._build_context(doc_title, frontmatter, doc.metadata)
+            context = self._build_context(doc_title, doc.metadata)
             chunks.append(
                 Chunk(
                     text=doc.page_content,
@@ -233,15 +231,18 @@ class MarkdownSplitter(Splitter):
             >>> splitter.can_handle(plain_text)
             False
         """
-        score = 0
-        for pattern in self._MARKDOWN_INDICATORS:
-            if re.search(pattern, text, re.MULTILINE):
-                score += 1
 
+        score = sum(
+            1 for pattern in self._MARKDOWN_INDICATORS
+            if re.search(pattern, text, re.MULTILINE)
+        )
         return score >= 2
 
-    def _strip_frontmatter(self, text: str) -> tuple[Mapping[str, Any], str]:
+    def _strip_frontmatter(self, text: str) -> tuple[dict[str, Any], str]:
         """Extract and remove YAML frontmatter from the text.
+
+        Args:
+            text: The raw Markdown text, potentially starting with a ``---`` fence.
 
         Returns:
             A tuple of (parsed frontmatter dict, remaining text).
@@ -263,52 +264,50 @@ class MarkdownSplitter(Splitter):
         remaining = text[match.end():]
         return parsed, remaining
 
-    def _resolve_title(self, frontmatter: Mapping[str, Any], text: str) -> str | None:
-        """Resolve the document title from frontmatter or the first H1 heading."""
+    def _resolve_title(self, frontmatter: dict[str, Any], text: str) -> str | None:
+        """Resolve the document title from frontmatter or the first H1 heading.
+
+        Args:
+            frontmatter: Parsed YAML frontmatter dict. The ``title`` key is checked first.
+            text: The Markdown body (frontmatter already stripped) to search for an H1
+                when no frontmatter title is present.
+
+        Returns:
+            The resolved title string, or ``None`` if no title can be determined.
+        """
         fm_title = frontmatter.get("title")
         if isinstance(fm_title, str) and (title := fm_title.strip()):
             return title
 
-        match = self._H1_PATTERN.search(text)
+        sanitized = self._CODE_BLOCK_PATTERN.sub("", text)
+        match = self._H1_PATTERN.search(sanitized)
         return match.group(1).strip() if match else None
 
     def _build_context(
         self,
         doc_title: str | None,
-        frontmatter: Mapping[str, Any],
-        header_metadata: Mapping[str, str],
+        header_metadata: Mapping[str, str] | None = None,
     ) -> str:
-        """Build a context string from document structure and frontmatter.
+        """Build a context string from document structure.
 
         Args:
             doc_title: The document title, or None.
-            frontmatter: Parsed YAML frontmatter dict.
             header_metadata: Header hierarchy from MarkdownHeaderTextSplitter,
                 e.g. ``{"Header 2": "Installation", "Header 3": "Prerequisites"}``.
 
         Returns:
             A context string like
-            ``'Document: API Guide | Tags: auth, rest | Section: Auth > Tokens'``.
+            ``'Document: API Guide | Section: Auth > Tokens'``.
         """
         parts: list[str] = []
 
         if doc_title:
             parts.append(f"Document: {doc_title}")
 
-        for key in self._CONTEXT_FRONTMATTER_KEYS:
-            value = frontmatter.get(key)
-            if not value:
-                continue
-            label = key.replace("_", " ").title()
-            if isinstance(value, list):
-                parts.append(f"{label}: {', '.join(str(v) for v in value)}")
-            else:
-                parts.append(f"{label}: {value}")
-
         breadcrumb_parts = [
             header_metadata[key]
             for key in ("Header 2", "Header 3")
-            if key in header_metadata
+            if header_metadata and key in header_metadata
         ]
         if breadcrumb_parts:
             parts.append(f"Section: {' > '.join(breadcrumb_parts)}")
