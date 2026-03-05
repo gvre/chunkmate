@@ -62,6 +62,7 @@ class MarkdownSplitter(Splitter):
     """
 
     _MARKDOWN_INDICATORS: ClassVar[list[str]] = [
+        r"\A---\s*\n",  # YAML frontmatter (exclusively a Markdown convention)
         r"^#{1,6}\s",  # Headers (most distinctive)
         r"^```",  # Code blocks
         r"\[.+\]\(.+\)",  # Links (inline elements)

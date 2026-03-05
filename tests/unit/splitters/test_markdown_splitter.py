@@ -340,7 +340,7 @@ class TestMarkdownSplitterCanHandle:
     """Test suite for MarkdownSplitter.can_handle() method."""
 
     def test_can_handle_with_headers_only(self):
-        """Test that text with only headers is not detected as markdown (needs 3+ patterns)."""
+        """Test that text with only headers is not detected as markdown (needs 2+ patterns)."""
         text = """## Section One
 
 Content here.
@@ -350,7 +350,7 @@ Content here.
 More content."""
 
         splitter = MarkdownSplitter()
-        # Only has headers (1 pattern), needs 3+ for detection
+        # Only has headers (1 pattern), needs 2+ for detection
         assert not splitter.can_handle(text)
 
     def test_can_handle_with_headers_and_lists(self):
@@ -697,6 +697,35 @@ See [the docs](https://docs.example.com) for more details."""
         # Has headers + code + lists + links (4 patterns)
         assert splitter.can_handle(text)
 
+    def test_can_handle_with_frontmatter_and_headers(self):
+        """Test that YAML frontmatter counts as a Markdown indicator.
+
+        Docs with frontmatter but only plain-prose body (e.g. only ### headers,
+        no links or lists) previously scored 1 and fell through to TextSplitter.
+        Frontmatter is exclusively a Markdown convention, so it must count.
+        """
+        text = (
+            "---\n"
+            "id: my-doc\n"
+            "title: My Guide\n"
+            "tags:\n"
+            "  - engineering\n"
+            "---\n"
+            "\n"
+            "### Overview\n"
+            "\n"
+            "Some plain prose without links or lists."
+        )
+        splitter = MarkdownSplitter()
+        # Frontmatter (1) + headers (1) = 2 patterns → True
+        assert splitter.can_handle(text)
+
+    def test_can_handle_frontmatter_alone_not_enough(self):
+        """Frontmatter alone (score 1) should not trigger MarkdownSplitter."""
+        text = "---\ntitle: Bare Frontmatter\n---\n\nJust plain prose. No Markdown."
+        splitter = MarkdownSplitter()
+        assert not splitter.can_handle(text)
+
 
 class TestMarkdownSplitterContext:
     """Test suite for MarkdownSplitter contextual enrichment and frontmatter handling."""
@@ -1030,3 +1059,36 @@ class TestMarkdownSplitterContext:
         ctx = chunks[0].metadata["context"]
         assert "/etc/yum.repos.d/8.x-yum.repo" not in ctx
         assert "Document:" not in ctx
+
+    def test_frontmatter_title_picked_for_minimal_markdown_body(self):
+        """Frontmatter title must be used even when body has only H3 headers and prose.
+
+        Previously, such documents scored only 1 Markdown indicator (headers),
+        falling below the threshold so TextSplitter was selected instead of
+        MarkdownSplitter, causing the frontmatter to appear raw in chunk text
+        and context to be None.
+        """
+        text = (
+            "---\n"
+            "id: widget-deployment-guide\n"
+            "slug: /platform/services/widget-deployment\n"
+            "title: Widget Deployment Operations Guide\n"
+            "tags:\n"
+            "  - 'platform engineering'\n"
+            "---\n"
+            "\n"
+            "### Deployment Overview\n"
+            "\n"
+            "This document outlines the process for deploying widgets to the production environment.\n"
+            "\n"
+            "### Widget Configuration\n"
+            "\n"
+            "A new bot user account has been created specifically for automated widget deployments.\n"
+        )
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 1
+        for chunk in chunks:
+            assert "Document: Widget Deployment Operations Guide" in chunk.metadata["context"]
+            assert "---" not in chunk.text
