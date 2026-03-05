@@ -25,7 +25,6 @@ class HTMLSplitter(Splitter):
     Attributes:
         max_chunk_size: Maximum size in tokens for each chunk. Default is 512.
         count_tokens: Callable function to count tokens in text. Uses default_token_counter if not specified.
-        splitter: Internal MarkdownHeaderTextSplitter instance used for splitting converted Markdown.
         HTML_INDICATORS: Class variable containing regex patterns for detecting HTML content.
 
     Example:
@@ -74,7 +73,7 @@ class HTMLSplitter(Splitter):
         """
         self.max_chunk_size = max_chunk_size
         self.count_tokens = count_tokens
-        self.splitter = MarkdownHeaderTextSplitter(
+        self._splitter = MarkdownHeaderTextSplitter(
             headers_to_split_on=[
                 ("##", "Header 2"),
                 ("###", "Header 3"),
@@ -129,7 +128,7 @@ class HTMLSplitter(Splitter):
             ]
 
         chunks: list[Chunk] = []
-        for chunk in self.splitter.split_text(text):
+        for chunk in self._splitter.split_text(text):
             chunks.append(
                 Chunk(
                     text=chunk.page_content,

@@ -14,7 +14,6 @@ class TestJSONSplitter:
         splitter = JSONSplitter()
         assert splitter.max_chunk_size == 512
         assert splitter.count_tokens is not None
-        assert splitter.splitter is not None
 
     def test_init_custom_max_chunk_size(self):
         """Test that JSONSplitter accepts custom max_chunk_size."""

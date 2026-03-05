@@ -30,7 +30,6 @@ class TextSplitter(Splitter):
     Attributes:
         max_chunk_size: Maximum number of tokens allowed per chunk.
         count_tokens: Function to count tokens in a text string.
-        splitter: The underlying RecursiveCharacterTextSplitter instance.
 
     Example:
         Basic usage with defaults:
@@ -69,7 +68,7 @@ class TextSplitter(Splitter):
         """
         self.max_chunk_size = max_chunk_size
         self.count_tokens = count_tokens
-        self.splitter = RecursiveCharacterTextSplitter(
+        self._splitter = RecursiveCharacterTextSplitter(
             separators=[
                 "\n\n",
                 "\n",
@@ -132,7 +131,7 @@ class TextSplitter(Splitter):
             ]
 
         chunks: list[Chunk] = []
-        for chunk in self.splitter.split_text(text):
+        for chunk in self._splitter.split_text(text):
             chunks.append(Chunk(text=chunk, token_count=self.count_tokens(chunk)))
 
         return chunks

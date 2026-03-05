@@ -28,7 +28,6 @@ class JSONSplitter(Splitter):
     Attributes:
         max_chunk_size: Maximum number of tokens per chunk.
         count_tokens: Function used to count tokens in text.
-        splitter: Underlying RecursiveJsonSplitter from langchain_text_splitters.
 
     Examples:
         >>> splitter = JSONSplitter(max_chunk_size=100)
@@ -47,7 +46,7 @@ class JSONSplitter(Splitter):
     ):
         self.max_chunk_size = max_chunk_size
         self.count_tokens = count_tokens
-        self.splitter = RecursiveJsonSplitter(max_chunk_size=max_chunk_size)
+        self._splitter = RecursiveJsonSplitter(max_chunk_size=max_chunk_size)
 
     def split(self, text: str) -> list[Chunk]:
         text = text.strip()
@@ -65,7 +64,7 @@ class JSONSplitter(Splitter):
 
         json_data: dict[str, Any] = json.loads(text)
         chunks: list[Chunk] = []
-        for chunk in self.splitter.split_json(json_data=json_data):
+        for chunk in self._splitter.split_json(json_data=json_data):
             s = json.dumps(chunk)
             chunks.append(
                 Chunk(

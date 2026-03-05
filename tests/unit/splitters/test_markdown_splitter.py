@@ -696,3 +696,319 @@ See [the docs](https://docs.example.com) for more details."""
         splitter = MarkdownSplitter()
         # Has headers + code + lists + links (4 patterns)
         assert splitter.can_handle(text)
+
+
+class TestMarkdownSplitterContext:
+    """Test suite for MarkdownSplitter contextual enrichment and frontmatter handling."""
+
+    def _word_counter(self, text: str) -> int:
+        return len(text.split())
+
+    def test_context_includes_document_title(self):
+        """Test that context contains the H1 document title."""
+        text = "# API Reference\n\nSome introductory content here."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert "Document: API Reference" in chunks[0].metadata["context"]
+
+    def test_context_includes_header_breadcrumb(self):
+        """Test that context contains the header hierarchy as a breadcrumb."""
+        text = (
+            "# User Guide\n\n"
+            "## Installation\n"
+            + ("word " * 100)
+            + "\n\n### Prerequisites\n"
+            + ("word " * 100)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        prereq_chunk = next(c for c in chunks if "Prerequisites" in c.text)
+        ctx = prereq_chunk.metadata["context"]
+        assert "Section: Installation > Prerequisites" in ctx
+        assert "Document: User Guide" in ctx
+
+    def test_context_with_h2_only_breadcrumb(self):
+        """Test context when chunk falls under H2 without H3."""
+        text = (
+            "# Getting Started\n\n"
+            "## Quick Start\n"
+            + ("content " * 100)
+            + "\n\n## Advanced Usage\n"
+            + ("content " * 100)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        quick_chunk = next(c for c in chunks if "Quick Start" in c.text)
+        ctx = quick_chunk.metadata["context"]
+        assert "Section: Quick Start" in ctx
+        assert "Document: Getting Started" in ctx
+
+    def test_context_stored_in_metadata(self):
+        """Test that context is stored in metadata['context'] as a string."""
+        text = "# Title\n\n## Section\nContent here."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert "context" in chunks[0].metadata
+        assert isinstance(chunks[0].metadata["context"], str)
+
+    def test_chunks_without_headers_get_document_context(self):
+        """Test that chunks with no headers still get document-level context."""
+        text = "# My Document\n\nJust some plain content without any section headers."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert "Document: My Document" in chunks[0].metadata["context"]
+
+    def test_document_without_h1(self):
+        """Test graceful handling when document has no H1 heading."""
+        text = (
+            "## Section One\n"
+            + ("word " * 100)
+            + "\n\n## Section Two\n"
+            + ("word " * 100)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        for chunk in chunks:
+            ctx = chunk.metadata["context"]
+            assert "context" in chunk.metadata
+            assert "Document:" not in ctx
+            assert "Section:" in ctx
+
+    def test_document_without_h1_uses_section_breadcrumb(self):
+        """Test that documents without H1 still produce section breadcrumbs."""
+        text = (
+            "## Authentication\n"
+            + ("word " * 100)
+            + "\n\n### OAuth\n"
+            + ("word " * 100)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        oauth_chunk = next(c for c in chunks if "OAuth" in c.text)
+        ctx = oauth_chunk.metadata["context"]
+        assert "Section: Authentication > OAuth" in ctx
+
+    def test_empty_string_returns_empty_list(self):
+        """Test that empty input returns empty list (inherited behavior)."""
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        assert splitter.split("") == []
+
+    def test_whitespace_only_returns_empty_list(self):
+        """Test that whitespace-only input returns empty list."""
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        assert splitter.split("   \n\n\t  ") == []
+
+    def test_can_handle_delegates_to_parent(self):
+        """Test that can_handle() uses the inherited MarkdownSplitter logic."""
+        splitter = MarkdownSplitter()
+
+        md_text = "## Title\n\n- Item\n- Item\n\n```python\ncode()\n```"
+        assert splitter.can_handle(md_text)
+
+        plain_text = "Just some plain text."
+        assert not splitter.can_handle(plain_text)
+
+    def test_no_headers_no_title_fallback_context(self):
+        """Test fallback context when there are no headers and no H1."""
+        text = "Just plain content with no markdown structure at all."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert chunks[0].metadata["context"] == ""
+
+    def test_all_chunks_have_context(self):
+        """Test that every chunk produced has a context field."""
+        text = (
+            "# Full Guide\n\n"
+            "## Part One\n"
+            + ("alpha " * 80)
+            + "\n\n### Sub A\n"
+            + ("beta " * 80)
+            + "\n\n## Part Two\n"
+            + ("gamma " * 80)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 3
+        for chunk in chunks:
+            assert "context" in chunk.metadata
+            assert isinstance(chunk.metadata["context"], str)
+            assert len(chunk.metadata["context"]) > 0
+
+    def test_chunk_text_is_not_modified(self):
+        """Test that the chunk text itself is unchanged (context is metadata only)."""
+        text = "# Doc\n\n## Section\nHello world content here."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert "Hello world content here" in chunks[0].text
+        assert "Document:" not in chunks[0].text
+
+    def test_single_chunk_with_title_and_headers(self):
+        """Test a small document that fits in one chunk still gets context."""
+        text = "# API Docs\n\n## Overview\n\nThis API provides REST endpoints."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert "Document: API Docs" in chunks[0].metadata["context"]
+
+    def test_token_counts_are_correct(self):
+        """Test that token counts match the chunk text (not inflated by context)."""
+        text = (
+            "# Guide\n\n"
+            "## Setup\n"
+            + ("word " * 100)
+            + "\n\n## Usage\n"
+            + ("word " * 100)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        for chunk in chunks:
+            assert chunk.token_count == self._word_counter(chunk.text)
+
+    def test_frontmatter_stripped_from_chunks(self):
+        """Test that YAML frontmatter does not appear in chunk text."""
+        text = "---\ntitle: My API\ndescription: A REST API\n---\n\n## Endpoints\n\nGET /users"
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        for chunk in chunks:
+            assert "---" not in chunk.text
+            assert "title:" not in chunk.text
+            assert "description: A REST API" not in chunk.text
+
+    def test_frontmatter_title_used_in_context(self):
+        """Test that frontmatter title is preferred over H1."""
+        text = "---\ntitle: Frontmatter Title\n---\n\n# H1 Title\n\nContent here."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert "Document: Frontmatter Title" in chunks[0].metadata["context"]
+        assert "H1 Title" not in chunks[0].metadata["context"]
+
+    def test_frontmatter_falls_back_to_h1_when_no_title(self):
+        """Test fallback to H1 when frontmatter has no title field."""
+        text = "---\ndescription: Some desc\n---\n\n# Fallback Title\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert "Document: Fallback Title" in chunks[0].metadata["context"]
+
+    def test_frontmatter_description_in_context(self):
+        """Test that frontmatter description appears in context."""
+        text = "---\ntitle: Guide\ndescription: Complete API reference\n---\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        ctx = chunks[0].metadata["context"]
+        assert "Description: Complete API reference" in ctx
+
+    def test_frontmatter_tags_as_list_in_context(self):
+        """Test that frontmatter tags list is formatted in context."""
+        text = "---\ntitle: Guide\ntags:\n  - auth\n  - rest\n  - api\n---\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        ctx = chunks[0].metadata["context"]
+        assert "Tags: auth, rest, api" in ctx
+
+    def test_frontmatter_tags_inline_list(self):
+        """Test that inline YAML list for tags works."""
+        text = "---\ntitle: Guide\ntags: [auth, rest]\n---\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        ctx = chunks[0].metadata["context"]
+        assert "Tags: auth, rest" in ctx
+
+    def test_frontmatter_irrelevant_fields_excluded(self):
+        """Test that non-context frontmatter fields are not in context."""
+        text = "---\ntitle: Guide\nslug: /guide\nid: doc-123\nauthor: Jane\n---\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        ctx = chunks[0].metadata["context"]
+        assert "slug" not in ctx.lower()
+        assert "doc-123" not in ctx
+        assert "Jane" not in ctx
+
+    def test_invalid_frontmatter_ignored(self):
+        """Test that malformed YAML frontmatter is treated as regular content."""
+        text = "---\n: invalid yaml [[\n---\n\n## Section\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 1
+
+    def test_frontmatter_only_document(self):
+        """Test a document with only frontmatter and no body content."""
+        text = "---\ntitle: Empty Doc\n---\n"
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 0
+
+    def test_frontmatter_with_multi_chunk_split(self):
+        """Test that frontmatter context applies to all chunks after splitting."""
+        text = (
+            "---\ntitle: API Reference\ndescription: REST API docs\n---\n\n"
+            "## Authentication\n"
+            + ("auth content " * 50)
+            + "\n\n## Endpoints\n"
+            + ("endpoint content " * 50)
+        )
+        splitter = MarkdownSplitter(
+            max_chunk_size=50, count_tokens=self._word_counter
+        )
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 2
+        for chunk in chunks:
+            ctx = chunk.metadata["context"]
+            assert "Document: API Reference" in ctx
+            assert "Description: REST API docs" in ctx
+            assert "---" not in chunk.text
+
+    def test_no_frontmatter_works_as_before(self):
+        """Test that documents without frontmatter still work normally."""
+        text = "# Title\n\nContent here."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) == 1
+        assert "Document: Title" in chunks[0].metadata["context"]
+
+    def test_frontmatter_non_dict_ignored(self):
+        """Test that frontmatter parsing to a non-dict (e.g. a string) is ignored."""
+        text = "---\njust a string\n---\n\n## Section\n\nContent."
+        splitter = MarkdownSplitter(max_chunk_size=1000)
+        chunks = splitter.split(text)
+
+        assert len(chunks) >= 1
+        assert "just a string" in chunks[0].text
